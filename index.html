@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>首爾六日</title>
-<meta name="claude:search" content="首爾旅遊行程手冊，含每日時間軸、航班與住宿卡片、花費小計和行前清單。可新增、編輯、排序行程，儲存在自己的瀏覽器，並一鍵複製當日行程給旅伴。韓系奶油色、手機版面的旅行規劃工具。">
+<meta name="claude:search" content="首爾旅遊行程手冊，含每日時間軸、航班與住宿卡片、花費小計和行前清單。可新增、編輯、排序行程，儲存在自己的瀏覽器並支援 Google 試算表跨裝置同步，一鍵複製當日行程給旅伴。韓系奶油色、手機版面的旅行規劃工具。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Huninn&family=LXGW+WenKai+TC:wght@400;700&family=Gowun+Dodum&family=DM+Sans:wght@400;500;700&family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
@@ -44,6 +44,11 @@ h1 span:first-child{font-size:25px}
 .snow circle{animation:snow 6s ease-in-out infinite alternate}
 @keyframes snow{from{transform:translateY(-6px)}to{transform:translate(4px,12px)}}
 .count{display:inline-block;background:var(--pink);border-radius:99px;padding:4px 18px;margin:12px 0;font-weight:500}
+.sync-pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:99px;padding:4px 12px;margin:8px auto 0}
+.sync-dot{width:8px;height:8px;border-radius:50%;background:var(--oat)}
+.sync-dot.ok{background:#7ea37a}
+.sync-dot.busy{background:#d4a359}
+.sync-dot.err{background:#c97b74}
 </style>
 <nav aria-label="頁面選單">
 <button data-go="top">首頁</button><button data-go="flights">航班</button><button data-go="plan">行程</button><button data-go="stay">住宿</button><button data-go="apps">App</button><button data-go="todo">清單</button>
@@ -77,7 +82,11 @@ h1 span:first-child{font-size:25px}
 <h1 id="title"></h1>
 <div class="sub" id="range"></div>
 <div class="count" id="count"></div><br>
+<div class="row" style="justify-content:center;gap:8px;margin-top:4px">
 <button class="mini" data-act="editTrip">編輯標題與日期</button>
+<button class="mini" data-act="pullSync" id="syncBtn">重新同步</button>
+</div>
+<div><span class="sync-pill"><span class="sync-dot" id="syncDot"></span><span id="syncText">尚未設定雲端同步（本機模式）</span></span></div>
 </section>
 
 <style>
@@ -146,8 +155,11 @@ footer{text-align:center;padding-top:44px}
 </section>
 <footer>
 <button class="wide" data-act="copyAll">複製全程摘要</button>
-<p class="sub">修改只存在這支手機的這個瀏覽器，不會自動同步給別人。<br>花費為每人的示範估算（韓元），不含機票住宿。店家資訊出發前請再確認。</p>
+<p class="sub">設定雲端同步網址後，按「儲存」會同步至 Google 試算表，其他裝置開啟同一網址或按「重新同步」即可看到最新行程。<br>花費為每人的示範估算（韓元），不含機票住宿。店家資訊出發前請再確認。</p>
+<div class="row" style="justify-content:center;gap:8px">
+<button class="mini" data-act="syncCfg">雲端同步設定</button>
 <button class="mini" data-act="reset">還原成預設行程</button>
+</div>
 </footer>
 </main>
 
@@ -185,7 +197,27 @@ footer{text-align:center;padding-top:44px}
 </div></div>
 
 <script>
-const KEY='seoul-trip-2027', DRAFT=KEY+'-draft';
+const KEY='seoul-trip-2027', DRAFT=KEY+'-draft', SYNC_KEY=KEY+'-sync-cfg';
+/* 部署完 Google Apps Script 後，可直接把網址貼進下方 DEFAULT_SYNC_URL，或用網頁底部的「雲端同步設定」填入 */
+const DEFAULT_SYNC_URL='https://script.google.com/macros/s/AKfycbxn6V-ECyFbglBQFvhWLjJWAXxSLiE7OwaCmPo9psDEGhfiVWtlI1XBIYTADGEYtYA9/exec';
+const DEFAULT_ROOM=new URLSearchParams(location.search).get('room')||'seoul-2027-main';
+
+function readSyncCfg(){
+  try{
+    const c=JSON.parse(localStorage.getItem(SYNC_KEY)||'{}');
+    return {url:c.url||DEFAULT_SYNC_URL, room:new URLSearchParams(location.search).get('room')||c.room||DEFAULT_ROOM};
+  }catch(e){return {url:DEFAULT_SYNC_URL, room:DEFAULT_ROOM};}
+}
+function saveSyncCfg(url, room){
+  try{localStorage.setItem(SYNC_KEY, JSON.stringify({url:url.trim(), room:room.trim()||'seoul-2027-main'}));}catch(e){}
+}
+function setSyncUI(state, text){
+  const dot=$('syncDot'), label=$('syncText');
+  if(!dot||!label)return;
+  dot.className='sync-dot'+(state?' '+state:'');
+  label.textContent=text;
+}
+
 const P={
  sight:'<path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
  shop:'<path d="M5 8h14l-1 13H6zM9 10V7a3 3 0 0 1 6 0v3"/>',
@@ -200,6 +232,7 @@ const it=(time,cat,name,place,transport,cost,note,extra={})=>({id:id(),time,cat,
 const M={must:true};
 
 function seed(){return{
+ updatedAt:0,
  title:'☃️ 冬日限定 ❄️｜\n一場佳倍快樂 ٩(ˊᗜˋ*)و、柔情刷卡 💸\n諭罷不能的涵國出逃 ✈️🇰🇷',start:'2027-01-12',
  flights:[
   {id:id(),label:'去程',date:'2027-01-12',no:'真航空 LJ186',from:'台中 RMQ',dep:'11:00',to:'仁川 ICN',arr:'14:40',note:'時間為當地時間（韓國快 1 小時）'},
@@ -254,16 +287,90 @@ const $=x=>document.getElementById(x);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const read=k=>{try{const d=JSON.parse(localStorage.getItem(k));return d&&Array.isArray(d.days)&&d.days.length?d:null}catch(e){return null}};
 const draft=read(DRAFT);
-const withApps=d=>(d.apps||(d.apps=APPS()),d.title==='首爾冬日手帖'&&(d.title='☃️ 冬日限定 ❄️｜\n一場佳倍快樂 ٩(ˊᗜˋ*)و、柔情刷卡 💸\n諭罷不能的涵國出逃 ✈️🇰🇷'),d);
+const withApps=d=>(d.apps||(d.apps=APPS()),d.updatedAt=Number(d.updatedAt)||0,d.title==='首爾冬日手帖'&&(d.title='☃️ 冬日限定 ❄️｜\n一場佳倍快樂 ٩(ˊᗜˋ*)و、柔情刷卡 💸\n諭罷不能的涵國出逃 ✈️🇰🇷'),d);
 let S=withApps(draft||read(KEY)||seed()), dirty=!!draft, cur=0, filter='all';
 
+async function pullCloud(manual=false){
+  const {url, room}=readSyncCfg();
+  if(!url||!url.includes('/exec')){
+    setSyncUI('', '尚未設定雲端同步（本機模式）');
+    if(manual) ACT.syncCfg();
+    return;
+  }
+  setSyncUI('busy', `正在同步（${room}）...`);
+  try{
+    const res=await fetch(`${url}?room=${encodeURIComponent(room)}&_=${Date.now()}`, {cache:'no-store'});
+    const json=await res.json();
+    if(json.ok && json.data){
+      const remoteTs=Number(json.updatedAt)||0, localTs=Number(S.updatedAt)||0;
+      if(manual || remoteTs>localTs){
+        S=withApps(json.data);
+        S.updatedAt=remoteTs;
+        localStorage.setItem(KEY, JSON.stringify(S));
+        localStorage.removeItem(DRAFT);
+        dirty=false;
+        render();
+        setSyncUI('ok', `已同步雲端（${room}）`);
+        if(manual||remoteTs>localTs) toast('已同步雲端最新行程');
+        return;
+      }
+      setSyncUI('ok', `已是最新（${room}）`);
+      if(manual) toast('目前已經是最新版本');
+    } else if(json.ok && !json.data){
+      setSyncUI('ok', `雲端尚無資料，按儲存即可建立（${room}）`);
+      if(manual) toast('雲端尚無資料，請先按一次「儲存」上傳');
+    } else {
+      throw new Error('sync error');
+    }
+  }catch(e){
+    setSyncUI('err', '雲端同步失敗，暫用本機資料');
+    if(manual) toast('同步失敗，請檢查同步網址與權限');
+  }
+}
+
+async function pushCloud(){
+  const {url, room}=readSyncCfg();
+  if(!url||!url.includes('/exec')) return;
+  setSyncUI('busy', '正在上傳至雲端...');
+  try{
+    const ts=Date.now();
+    S.updatedAt=ts;
+    localStorage.setItem(KEY, JSON.stringify(S));
+    const res=await fetch(url, {
+      method:'POST',
+      headers:{'Content-Type':'text/plain;charset=utf-8'},
+      body:JSON.stringify({room, updatedAt:ts, data:S})
+    });
+    const json=await res.json();
+    if(json.ok && json.conflict && json.data){
+      S=withApps(json.data);
+      S.updatedAt=Number(json.updatedAt)||0;
+      localStorage.setItem(KEY, JSON.stringify(S));
+      render();
+      setSyncUI('ok', `偵測到他人更新，已拉回新版（${room}）`);
+      toast('他人剛更新了行程，已自動拉回新版');
+      return;
+    }
+    if(json.ok){
+      setSyncUI('ok', `已同步至雲端（${room}）`);
+      toast('已儲存並同步至雲端');
+    } else {
+      throw new Error('push failed');
+    }
+  }catch(e){
+    setSyncUI('err', '雲端上傳失敗（已存本機）');
+    toast('已存本機，但雲端同步失敗');
+  }
+}
+
 function persist(msg='已儲存'){
- try{localStorage.setItem(KEY,JSON.stringify(S));localStorage.removeItem(DRAFT);dirty=false;toast(msg)}
+ try{S.updatedAt=Date.now();localStorage.setItem(KEY,JSON.stringify(S));localStorage.removeItem(DRAFT);dirty=false;toast(msg)}
  catch(e){toast('這個瀏覽器無法儲存，請改用 Safari 或 Chrome')}
  render();
+ pushCloud();
 }
 function change(msg){dirty=true;try{localStorage.setItem(DRAFT,JSON.stringify(S))}catch(e){}render();if(msg)toast(msg)}
-let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2200)}
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),2400)}
 
 const dateOf=i=>{const d=new Date(S.start+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+i);return d};
 const md=d=>`${d.getUTCMonth()+1}/${d.getUTCDate()}`;
@@ -380,10 +487,23 @@ const ACT={
  editApp:b=>edit('編輯 App',[['name','App 名稱'],['use','用途','area']],find(S.apps,b.dataset.id)),
  delApp:b=>{S.apps=S.apps.filter(x=>x.id!==b.dataset.id);change('已刪除，可按「還原」取消')},
  save:()=>persist(),
+ pullSync:()=>pullCloud(true),
+ syncCfg:()=>{
+   const cfg=readSyncCfg();
+   openSheet('雲端同步設定（Google 試算表）', [
+     ['','貼上你部署好的 Google Apps Script 網頁應用程式網址（結尾為 /exec），設定後大家開啟同一個網址與房間代號即可即時同步。','info'],
+     ['url','Apps Script 網址（/exec）'],
+     ['room','群組房間代號（例如 seoul-2027-main）']
+   ], cfg, v=>{
+     saveSyncCfg(v.url, v.room);
+     toast('已儲存同步設定');
+     pullCloud(true);
+   });
+ },
  undo:()=>{try{localStorage.removeItem(DRAFT)}catch(e){}S=withApps(read(KEY)||seed());dirty=false;render();toast('已還原到上次儲存')},
  copyDay:()=>copy(dayText(cur),'當日行程已複製'),
  copyAll:()=>copy(allText(),'全程摘要已複製'),
- reset:()=>openSheet('還原成預設行程？',[['','這支手機上儲存過的修改會全部清除。','info']],{},()=>{S=withApps(seed());cur=0;persist('已還原預設行程')},'還原')
+ reset:()=>openSheet('還原成預設行程？',[['','這支手機上儲存過的修改會全部清除（若已啟用雲端同步，儲存後也會覆蓋雲端）。','info']],{},()=>{S=withApps(seed());cur=0;persist('已還原預設行程')},'還原')
 };
 document.addEventListener('click',e=>{
  const g=e.target.closest('[data-go]');if(g)return $(g.dataset.go).scrollIntoView({behavior:'smooth'});
@@ -392,8 +512,9 @@ document.addEventListener('click',e=>{
 $('todoList').addEventListener('change',e=>{find(S.todos,e.target.dataset.id).done=e.target.checked;change();$(e.target.id).focus()});
 $('appList').addEventListener('change',e=>{find(S.apps,e.target.dataset.id).done=e.target.checked;change();$(e.target.id).focus()});
 $('newTodo').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing)ACT.addTodo()});
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)$('count').textContent=countdown()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){$('count').textContent=countdown();}});
 render();
+pullCloud(false);
 </script>
 </body>
 </html>
